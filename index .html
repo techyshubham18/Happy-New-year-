@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>New Year 2027 in 60 languages</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@700;800&family=JetBrains+Mono&family=Noto+Serif:wght@700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#000;display:flex;flex-direction:column;align-items:center;gap:10px;padding:10px 0;font:600 15px system-ui,sans-serif}
+canvas{width:min(100vw,calc((100vh - 90px)*9/16));aspect-ratio:9/16}
+button{font:inherit;padding:12px 18px;border-radius:10px;border:0;margin:0 4px;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<div><button id="replay">Replay</button><button id="save">Save video</button></div>
+<script>
+const W = 1080, H = 1920, cv = document.getElementById('c'), g = cv.getContext('2d');
+const SERIF = '"Noto Serif", Georgia, serif', SANS = 'Inter, system-ui, sans-serif', MONO = '"JetBrains Mono", Menlo, monospace';
+const GOLD = '#ffc766';
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const ease = p => 1 - Math.pow(1 - p, 3);
+const smooth = p => p * p * (3 - 2 * p);
+const lerp = (a, b, p) => a + (b - a) * p;
+// same "random" numbers on every run, so each render matches the last
+const rnd = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
+
+function text(s, x, y, size, o = {}) {
+  const c = o.ctx || g;
+  c.save();
+  c.translate(x, y); c.rotate(o.rot || 0); c.scale(o.sx ?? 1, 1);
+  c.globalAlpha *= o.alpha ?? 1;
+  c.font = `${o.weight || 700} ${size}px ${o.font || SERIF}`;
+  c.textAlign = o.align || 'center'; c.textBaseline = 'middle';
+  c.fillStyle = o.color || '#fff';
+  if (o.glow) { c.shadowColor = o.glowColor || c.fillStyle; c.shadowBlur = o.glow; }
+  c.fillText(s, 0, 0);
+  c.restore();
+}
+
+// The code window. lines: [[startTime, endTime, [[text, colour], ...]], ...]
+const C = { c: '#8a91b8', k: '#ff8ac4', n: '#c9a8ff', f: '#8cc4ff', s: '#b9e88f', t: '#eeeef4' };
+function codeBox(t, o) {
+  const { x, y, w, h, size, lh, lines } = o;
+  g.save();
+  g.beginPath(); g.roundRect(x, y, w, h, 22);
+  g.fillStyle = o.fill || '#090b12'; g.fill();
+  g.strokeStyle = '#2c3040'; g.lineWidth = 2; g.stroke();
+  g.beginPath(); g.moveTo(x, y + 54); g.lineTo(x + w, y + 54); g.stroke();
+  text('new_year.py', x + 28, y + 28, size - 6, { font: MONO, weight: 400, align: 'left', color: '#c9ccdd' });
+  let right = x + w - 28;  // counters, laid out right to left
+  for (const [s, color] of o.status) {
+    text(s, right, y + 28, size - 6, { font: MONO, weight: 400, align: 'right', color });
+    g.font = `400 ${size - 6}px ${MONO}`; right -= g.measureText(s).width;
+  }
+  let active = -1;
+  lines.forEach((l, i) => { if (t >= l[0]) active = i; });
+  lines.forEach(([a, b, parts], i) => {
+    const ly = y + 86 + i * lh;
+    if (i === active) { g.fillStyle = 'rgba(90,110,220,.09)'; g.fillRect(x + 2, ly - lh / 2, w - 4, lh); }
+    text(String(i + 1), x + 52, ly, size - 8, { font: MONO, weight: 400, align: 'right', color: '#4a4f66' });
+    const total = parts.reduce((n, p) => n + p[0].length, 0);
+    let left = Math.round(total * prog(t, a, b)), cx = x + 80;
+    g.font = `400 ${size}px ${MONO}`;
+    for (const [s, kind] of parts) {
+      const part = s.slice(0, Math.max(0, left)); left -= s.length;
+      text(part, cx, ly, size, { font: MONO, weight: 400, align: 'left', color: C[kind] });
+      g.font = `400 ${size}px ${MONO}`; cx += g.measureText(part).width;
+    }
+    if (i === active && (t < b || Math.floor(t * 2.5) % 2 === 0)) { g.fillStyle = '#eee'; g.fillRect(cx + 2, ly - size * .55, size * .5, size * 1.1); }
+  });
+  g.restore();
+}
+
+// Player: Replay, and Save video (records the canvas in real time)
+function start(duration, draw, name) {
+  let t0 = performance.now(), rec = null;
+  const save = document.getElementById('save'), still = new URLSearchParams(location.search).get('t');
+  const restart = () => { t0 = performance.now(); };
+  document.getElementById('replay').onclick = restart;
+  save.onclick = () => {
+    if (!window.MediaRecorder || !cv.captureStream) { save.textContent = 'Use desktop Chrome or screen-record'; return; }
+    const type = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m));
+    const chunks = [];
+    rec = new MediaRecorder(cv.captureStream(30), { mimeType: type, videoBitsPerSecond: 14e6 });
+    rec.ondataavailable = e => chunks.push(e.data);
+    rec.onstop = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob(chunks, { type }));
+      a.download = name + (type.includes('mp4') ? '.mp4' : '.webm');
+      a.click();
+      rec = null; save.disabled = false; save.textContent = 'Save video';
+    };
+    restart(); rec.start(); save.disabled = true; save.textContent = 'Recording… keep this tab open';
+  };
+  const fonts = [`700 40px "Noto Serif"`, `700 40px Inter`, `400 30px "JetBrains Mono"`].map(f => document.fonts.load(f));
+  Promise.race([Promise.allSettled(fonts), new Promise(r => setTimeout(r, 2500))]).then(() => {
+    if (window.setup) setup();
+    if (still !== null) return draw(+still);
+    restart();
+    (function frame() {
+      let t = (performance.now() - t0) / 1000;
+      if (rec && rec.state === 'recording' && t >= duration) rec.stop();
+      draw(rec ? Math.min(t, duration) : t % (duration + .8) > duration ? duration : t % (duration + .8));
+      requestAnimationFrame(frame);
+    })();
+  });
+}
+
+const DURATION = 17;
+const WISHES = ['Happy New Year', 'Feliz Año Nuevo', 'Bonne année', 'नया साल मुबारक', '明けましておめでとう', 'Frohes neues Jahr', 'سنة جديدة سعيدة',
+  '新年快乐', 'Felice anno nuovo', 'Feliz Ano Novo', 'С Новым годом', '새해 복 많이 받으세요', 'Gelukkig Nieuwjaar', 'Gott nytt år', 'Godt nytår', 'Godt nyttår',
+  'Hyvää uutta vuotta', 'Szczęśliwego Nowego Roku', 'Šťastný nový rok', 'Boldog új évet', 'La mulți ani', 'Καλή χρονιά', 'Mutlu yıllar', 'שנה טובה', 'سال نو مبارک',
+  'نیا سال مبارک', 'শুভ নববর্ষ', 'ਨਵਾਂ ਸਾਲ ਮੁਬਾਰਕ', 'નૂતન વર્ષાભિનંદન', 'புத்தாண்டு வாழ்த்துக்கள்', 'నూతన సంవత్సర శుభాకాంక్షలు', 'ಹೊಸ ವರ್ಷದ ಶುಭಾಶಯಗಳು',
+  'പുതുവത്സരാശംസകൾ', 'नववर्षाच्या शुभेच्छा', 'नयाँ वर्षको शुभकामना', 'สวัสดีปีใหม่', 'Chúc mừng năm mới', 'Selamat Tahun Baru', 'Manigong Bagong Taon', 'Heri ya Mwaka Mpya',
+  'Gelukkige Nuwejaar', 'Gleðilegt nýtt ár', 'Athbhliain faoi mhaise', 'Bliadhna mhath ùr', 'Blwyddyn Newydd Dda', 'Urte berri on', 'Feliç any nou', 'Gëzuar Vitin e Ri',
+  'Sretna Nova godina', 'Srečno novo leto', 'Честита Нова година', 'Щасливого Нового року', 'Laimīgų Naujųjų metų', 'Laimīgu Jauno gadu', 'Head uut aastat', 'Is-sena t-tajba',
+  'Hauʻoli Makahiki Hou', 'გილოცავ ახალ წელს', 'Շնորհավոր Նոր Տարի', 'Šťastný nový rok!'];
+const LINES = [
+  [1.0, 2.3, [['# one wish, 60 languages', 'c']]],
+  [2.4, 2.9, [['for', 'k'], [' wish ', 't'], ['in', 'k'], [' languages:', 't']]],
+  [3.0, 3.8, [['    ', 't'], ['write', 'f'], ['(wish, to=you)', 't']]],
+  [4.7, 5.4, [['camera.', 't'], ['zoom_out', 'f'], ['()', 't']]],
+  [6.4, 7.0, [['wait_until', 'f'], ['(', 't'], ['"00:00"', 's'], [')', 't']]],
+  [7.6, 8.1, [['sky.', 't'], ['explode', 'f'], ['(wishes)', 't']]],
+  [12.0, 12.6, [['sky.', 't'], ['draw', 'f'], ['(', 't'], ['2027', 'n'], [')', 't']]],
+];
+const HORIZON = 1265;
+const COLORS = ['#ffd27a', '#ff6a6a', '#fff1d6'];
+let sprites, city, wall, numeral;
+const mirror = canvas(270, 317).getContext('2d');
+
+function sprite(s, color, size) {
+  const m = canvas(10, 10).getContext('2d'); m.font = `700 ${size}px ${SERIF}`;
+  const c = canvas(Math.ceil(m.measureText(s).width) + 20, size * 2), x = c.getContext('2d');
+  x.font = m.font; x.textBaseline = 'middle'; x.textAlign = 'center';
+  x.shadowColor = color; x.shadowBlur = size * .5; x.fillStyle = color;
+  x.fillText(s, c.width / 2, c.height / 2);
+  return c;
+}
+
+// rows of wishes, used for the text wall and to fill the big 2027
+function rows(w, h, size, color, seed) {
+  const c = canvas(w, h), x = c.getContext('2d');
+  x.font = `700 ${size}px ${SERIF}`; x.textBaseline = 'middle'; x.fillStyle = color;
+  for (let y = size / 2, r = 0; y < h; y += size * 1.15, r++) {
+    for (let px = -rnd(r + seed) * 200, i = r * 7; px < w; i++) {
+      const s = WISHES[i % WISHES.length]; x.fillText(s, px, y); px += x.measureText(s).width + size * .7;
+    }
+  }
+  return c;
+}
+
+function makeCity() {
+  const c = canvas(W, 420), x = c.getContext('2d');
+  for (let layer = 0; layer < 2; layer++) {
+    for (let i = 0, px = -10; px < W; i++) {
+      const s = layer * 500 + i, w = 22 + 48 * rnd(s);
+      const mid = Math.exp(-Math.pow((px - 560) / 270, 2));
+      const h = 50 + 70 * rnd(s + 1) + mid * (80 + 190 * rnd(s + 2));
+      x.fillStyle = layer ? '#241a20' : '#3a2b31';
+      x.fillRect(px, 420 - h, w, h);
+      if (rnd(s + 3) > .8) x.fillRect(px + w / 2 - 2, 420 - h - 40, 4, 40);
+      for (let wy = 420 - h + 8; wy < 412; wy += 11) for (let wx = px + 4; wx < px + w - 5; wx += 9) {
+        const r = rnd(wx * 3.1 + wy * 7.7 + layer);
+        if (r > .5) { x.fillStyle = r > .8 ? '#ffe3ae' : '#a9825c'; x.fillRect(wx, wy, 4, 5); }
+      }
+      px += w - 6 * rnd(s + 4);
+    }
+  }
+  return c;
+}
+
+window.setup = () => {
+  sprites = COLORS.map(col => WISHES.map(s => sprite(s, col, 22)));
+  city = makeCity();
+  wall = rows(2400, 2200, 34, '#f4ecdc', 3);
+  numeral = canvas(W, 480);
+  const x = numeral.getContext('2d');
+  x.drawImage(rows(W, 480, 17, '#ffd08a', 9), 0, 0);
+  x.drawImage(rows(W, 480, 17, '#ffd08a', 31), 3, 8);
+  x.globalCompositeOperation = 'destination-in';
+  x.font = `800 390px ${SANS}`; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText('2027', 540, 240);
+  x.globalCompositeOperation = 'destination-over';
+  x.font = `800 390px ${SANS}`; x.fillStyle = 'rgba(255,190,100,.5)'; x.fillText('2027', 540, 240);
+};
+
+// [time, x, y, radius, colour]
+const BURSTS = [[8.0, 540, 610, 430, 0], [9.0, 250, 620, 400, 1], [9.2, 800, 520, 360, 2], [9.9, 500, 660, 390, 0], [10.3, 260, 480, 350, 2],
+  [10.6, 820, 690, 340, 1], [11.0, 620, 530, 460, 2], [11.4, 230, 700, 350, 0], [11.6, 880, 520, 330, 1], [12.2, 540, 640, 480, 0]];
+
+function fireworks(t) {
+  g.save();
+  BURSTS.forEach(([born, x, y, r, col], k) => {
+    const age = t - born;
+    if (age > -.8 && age < 0) {                     // rocket trail
+      const p = 1 + age / .8, ry = lerp(HORIZON - 80, y, ease(p));
+      g.strokeStyle = 'rgba(255,200,120,.8)'; g.lineWidth = 5;
+      g.beginPath(); g.moveTo(x, ry); g.lineTo(x, ry + 120 * (1 - p) + 10); g.stroke();
+    }
+    if (age < 0 || age > 3) return;
+    const grow = ease(clamp(age / 1.1)), fade = clamp(1 - (age - 1) / 1.8);
+    g.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 130; i++) {
+      const s = k * 300 + i, a = rnd(s) * 6.283, d = r * (.25 + .75 * Math.sqrt(rnd(s + 1))) * grow;
+      const px = x + Math.cos(a) * d, py = y + 50 + Math.sin(a) * d + 45 * age * age;
+      g.globalAlpha = fade * .72;
+      g.strokeStyle = COLORS[col]; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(px - Math.cos(a) * d * .35, py - Math.sin(a) * d * .35); g.lineTo(px, py); g.stroke();
+      const img = sprites[col][s % WISHES.length], flip = Math.cos(a) < 0 ? Math.PI : 0;
+      g.save(); g.translate(px, py); g.rotate(a + flip); g.scale(.75, .75); g.drawImage(img, -img.width / 2, -img.height / 2); g.restore();
+    }
+    glow(x, y, 130 * (1 - clamp(age / .9)), '255,240,210', 1);
+  });
+  g.restore();
+}
+
+function glow(x, y, r, rgb, a) {
+  if (r <= 0 || a <= 0) return;
+  const grad = g.createRadialGradient(x, y, 0, x, y, r);
+  grad.addColorStop(0, `rgba(${rgb},${a})`); grad.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = grad; g.fillRect(x - r, y - r, r * 2, r * 2);
+}
+
+// opening: wishes typed one by one, the list scrolling up
+const STARTS = [1.0, 2.2, 2.75, 3.25, 3.8, 4.3, 4.8];
+function typing(t) {
+  if (t < 1 || t > 5.4) return;
+  let i = 0; while (i < 6 && t >= STARTS[i + 1]) i++;
+  const p = prog(t, STARTS[i], STARTS[i] + (i ? .4 : .9));
+  const scroll = i < 2 ? i : 1 + ease(prog(t, STARTS[i], STARTS[i] + .3)) + (i - 2);
+  const zoom = lerp(1, .5, smooth(prog(t, 4.9, 5.4)));
+  g.save(); g.globalAlpha = 1 - prog(t, 5.05, 5.4);
+  g.translate(540, 600); g.scale(zoom, zoom); g.translate(-540, -600);
+  for (let k = 0; k <= i; k++) {
+    const chars = Array.from(WISHES[k]), s = k === i ? chars.slice(0, Math.ceil(chars.length * p)).join('') : WISHES[k];
+    const y = 660 + (k - scroll) * 165, a = clamp((y - 300) / 130);
+    text(s, 540, y, 84, { alpha: a, glow: 22, color: '#f4f1ea' });
+    if (k === i) {
+      g.font = `700 84px ${SERIF}`;
+      g.fillStyle = GOLD; g.fillRect(540 + g.measureText(s).width / 2 + 8, y - 48, 7, 96);
+    }
+  }
+  g.restore();
+}
+
+// camera pulls back: a wall of wishes that rounds into a golden ball
+function zoomOut(t) {
+  if (t < 5.05 || t > 8.05) return;
+  const z = lerp(1.7, .42, ease(prog(t, 5.05, 6.6)));
+  const round = smooth(prog(t, 6.0, 6.9)), shrink = smooth(prog(t, 7.3, 8.0));
+  g.save();
+  g.globalAlpha = prog(t, 5.05, 5.4);
+  g.beginPath();
+  g.rect(0, 320, W, H); g.clip(); g.beginPath();   // keep the title area clear
+  g.arc(540, 620, lerp(1400, 290 * (1 - .5 * shrink), round), 0, 6.283);
+  g.clip();
+  const s = z * (1 - .5 * shrink);
+  g.translate(540, 620); g.scale(s, s);
+  g.filter = `sepia(${round}) saturate(${1 + 2 * round}) brightness(${1 + .5 * shrink})`;
+  g.drawImage(wall, -1200, -1100);
+  g.restore();
+  glow(540, 610, 420, '255,200,110', .18 * round + .5 * shrink);
+}
+
+function finale(t) {
+  if (t < 12.5) return;
+  const N = 36, M = 16, tw = numeral.width / N, th = numeral.height / M;
+  g.save();
+  for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) {
+    const s = i * 97 + j, p = ease(prog(t, 12.5 + rnd(s) * .4, 13.4 + rnd(s) * .4));
+    const a = rnd(s + 1) * 6.283, r = 150 + 450 * rnd(s + 2);
+    g.globalAlpha = p;
+    g.drawImage(numeral, i * tw, j * th, tw, th,
+      lerp(540 + Math.cos(a) * r, i * tw, p), lerp(610 + Math.sin(a) * r, 360 + j * th, p), tw + 1, th + 1);
+  }
+  g.globalCompositeOperation = 'lighter'; g.filter = 'blur(14px)'; g.globalAlpha = .45 * prog(t, 13.2, 14);
+  g.drawImage(numeral, 0, 360);
+  g.restore();
+}
+
+function scene(t) {
+  const rise = 360 * (1 - ease(prog(t, 5.6, 7.0))), party = prog(t, 8.0, 8.8);
+  const sky = g.createLinearGradient(0, 0, 0, HORIZON);
+  sky.addColorStop(0, '#02040c'); sky.addColorStop(1, '#070a16');
+  g.fillStyle = sky; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(255,255,255,${.1 + .35 * rnd(i + 2)})`; g.fillRect(rnd(i) * W, rnd(i + 1) * HORIZON, 2, 2); }
+  glow(120, 1130, 520, '190,30,40', .55 * party);
+  glow(860, 1150, 560, '170,35,45', .5 * party);
+  glow(560 + 40 * Math.sin(t), 1010, 260, '230,190,180', .22 * party);
+  g.save(); g.lineCap = 'round';
+  for (let i = 0; i < 26; i++) {                    // streaks launched behind the city
+    const age = (t + rnd(i) * 3) % 1.6, x = rnd(i + 5) * W, lean = (rnd(i + 6) - .5) * 260;
+    if (t < 8 || age > 1) continue;
+    g.strokeStyle = `rgba(255,185,90,${(1 - age) * party})`; g.lineWidth = 6;
+    g.beginPath(); g.moveTo(x + lean * age, HORIZON - 420 * age); g.lineTo(x + lean * (age - .15), HORIZON - 420 * (age - .15)); g.stroke();
+  }
+  g.restore();
+  zoomOut(t);
+  fireworks(t);
+  finale(t);
+  if (t > 5.6) g.drawImage(city, 0, HORIZON - 420 + rise);
+}
+
+function water(t) {
+  if (t < 5.6) return;
+  g.save();
+  g.fillStyle = '#05060d'; g.fillRect(0, HORIZON, W, H - HORIZON);
+  // copy the sky once at quarter size, then ripple that copy (much faster than reading the canvas per slice)
+  mirror.clearRect(0, 0, 270, 317);
+  mirror.drawImage(cv, 0, 0, W, HORIZON, 0, 0, 270, 317);
+  for (let y = 0; y < H - HORIZON; y += 6) {
+    const dx = Math.sin(y * .09 + t * 3) * (3 + y * .03);
+    g.globalAlpha = .55 * (1 - y / 900);
+    g.drawImage(mirror.canvas, 0, (HORIZON - 6 - y * 1.3) / 4, 270, 1.5, dx, HORIZON + y, W, 6);
+  }
+  g.restore();
+}
+
+function draw(t) {
+  scene(t);
+  water(t);
+  typing(t);
+  const ty = lerp(830, 178, ease(prog(t, .5, 1.2)));
+  const a = 1 - prog(t, 12.6, 13.0), shadow = { font: SANS, glow: 18, glowColor: '#000' };
+  text('POV: I wished you', 540, ty, 62, { ...shadow, alpha: a });
+  g.font = `700 62px ${SANS}`;
+  const w1 = g.measureText('Happy New Year ').width, w2 = g.measureText('2,027 times').width, x = 540 - (w1 + w2) / 2;
+  text('Happy New Year ', x, ty + 76, 62, { ...shadow, align: 'left', color: GOLD, alpha: a });
+  text('2,027 times', x + w1, ty + 76, 62, { ...shadow, align: 'left', alpha: a });
+  text('Happy New Year', 540, 250, 100, { ...shadow, alpha: prog(t, 13.1, 13.6) });
+  if (t >= 1) {
+    const langs = t < 5 ? STARTS.filter(s => t >= s).length : Math.round(lerp(7, 60, prog(t, 5, 6.4)));
+    const times = t < 5 ? langs : t < 8.3 ? Math.round(lerp(7, 227, prog(t, 5, 6.6))) : Math.round(lerp(227, 2027, prog(t, 8.3, 12.6)));
+    codeBox(t, { x: 60, y: 1352, w: 960, h: 338, size: 26, lh: 39, fill: 'rgba(8,9,18,.82)', lines: LINES,
+      status: [[' / 2,027 times', '#7b8099'], [times.toLocaleString('en-US'), GOLD], [' / 60 languages    ', '#7b8099'], [String(langs), GOLD]] });
+  }
+  g.fillStyle = `rgba(0,0,0,${prog(t, 16.5, 17)})`; g.fillRect(0, 0, W, H);
+}
+start(DURATION, draw, 'new-year-2027');
+</script>
+</body>
+</html>
